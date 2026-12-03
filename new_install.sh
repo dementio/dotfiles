@@ -21,10 +21,35 @@ irssi irssi-dev lshw pastebinit p7zip-full beep screen setserial autoconf \
 libsqlite3-dev tmux exfat-fuse yara curl surfraw rbenv fontconfig stow yt-dlp
 
 echo ":: Setting up dotfiles using GNU Stow..."
-# GNU Stow automatically symlinks mirroring your repo structure. 
-# e.g., if you have dotfiles/bash/.bashrc, running 'stow bash' links it to ~/.bashrc
 cd ~/dotfiles
-# stow . # Uncomment after structuring your dotfiles repo for stow
+
+BACKUP_DIR="$HOME/.dotfiles_backup/$(date +%Y%m%d-%H%M%S)"
+STOW_EXCLUDES=("unnethack" "Bash-Snippets" "vim_runtime" ".git" ".github")
+
+mapfile -t STOW_PACKAGES < <(
+  find . -maxdepth 1 -mindepth 1 -type d -printf '%f\n' | sort
+)
+
+for pkg in "${STOW_PACKAGES[@]}"; do
+  skip=false
+  for ex in "${STOW_EXCLUDES[@]}"; do
+    [[ "$pkg" == "$ex" ]] && skip=true && break
+  done
+  $skip && continue
+
+  while IFS= read -r rel_path; do
+    target="$HOME/$rel_path"
+    if [[ -e "$target" && ! -L "$target" ]]; then
+      mkdir -p "$BACKUP_DIR/$(dirname "$rel_path")"
+      mv "$target" "$BACKUP_DIR/$rel_path"
+      echo "   Backed up existing ~/$rel_path -> $BACKUP_DIR/$rel_path"
+    fi
+  done < <(cd "$pkg" && find . -mindepth 1 \( -type f -o -type l \) | sed 's|^\./||')
+
+  stow --restow --target="$HOME" "$pkg"
+done
+
+command -v fc-cache >/dev/null 2>&1 && fc-cache -f || true
 
 echo ":: Installing Python CLI tools via pipx..."
 # pipx isolates dependencies but symlinks the binary to your PATH
@@ -40,11 +65,16 @@ if [[ -d ~/dotfiles/unnethack ]]; then
   (
     cd ~/dotfiles/unnethack
     [[ -f Makefile ]] && make clean || true
-    [[ -x ./configure ]] && ./configure --enable-curses-graphics --enable-score-on-botl
+    if [[ -x ./configure ]]; then
+      [[ -f /usr/share/misc/config.guess ]] && cp -f /usr/share/misc/config.guess sys/autoconf/config.guess
+      [[ -f /usr/share/misc/config.sub ]] && cp -f /usr/share/misc/config.sub sys/autoconf/config.sub
+      ./configure --enable-curses-graphics --enable-score-on-botl
+    fi
+    [[ -f include/tradstdc.h ]] && sed -i '/#define __warn_unused_result__/d' include/tradstdc.h
     make
     sudo make install
   )
-  sudo ln -fs ~/dotfiles/.nethackrc /usr/local/share/unnethack/unnethackrc.default
+  sudo ln -fs ~/dotfiles/nethack/.nethackrc /usr/local/share/unnethack/unnethackrc.default
 fi
 
 echo ":: Updating command-not-found..."
